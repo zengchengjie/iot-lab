@@ -1,0 +1,56 @@
+# 服务端口
+server:
+  port: 8082
+
+# Kafka 消费者配置
+spring:
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: data-processor-group
+      auto-offset-reset: latest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      properties:
+        spring.json.trusted.packages: "*"
+
+# Redis 配置（云端 Redis，无密码）
+  data:
+    redis:
+      host: 111.229.177.132
+      port: 6379
+      # 无密码，留空
+      password:
+      timeout: 3000
+      lettuce:
+        pool:
+          max-active: 8
+          max-idle: 4
+          min-idle: 0
+
+# Kafka 消费主题
+kafka:
+  topic:
+    device-data: iot-device-data
+
+# InfluxDB 配置
+influxdb:
+  url: http://localhost:8086
+  token: uuYR2CcyYkLz9Wl3ysPkU0LEHqAo-r63HigQCCqzf3ue26wnMwHmg_0p7aY_vf3hM7WAtz72OdqAezonZ8UAaw==
+  org: iot_org
+  bucket: iot_data
+  # measurement 名称
+  measurement: device_metrics
+
+# 数据校验阈值
+device:
+  data:
+    temperature:
+      max: 70
+      min: -20
+# 🔥 新增日志配置
+logging:
+  level:
+    com:
+      iot:
+        processor: DEBUG

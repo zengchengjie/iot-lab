@@ -1,0 +1,12 @@
+# 设备模拟器配置
+mqtt:
+  broker: tcp://localhost:1883
+  client-id-prefix: simulator-
+
+simulator:
+  # 模拟设备数量
+  device-count: 10
+  # 设备名前缀，后面会自动拼接 001, 002 ...
+  device-prefix: device-
+  # 数据上报间隔（毫秒）
+  report-interval-ms: 3000

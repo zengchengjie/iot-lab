@@ -1,0 +1,45 @@
+# 服务配置
+server:
+  port: 8081
+
+# Netty TCP 网关配置
+netty:
+  gateway:
+    port: 8888
+    # 心跳超时（秒），读空闲超过此时间未收到数据则断开
+    idle-read-seconds: 60
+    # 最大帧长度
+    max-frame-length: 1048576
+
+# Kafka 配置
+spring:
+  kafka:
+    bootstrap-servers: localhost:9092
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: 1
+      retries: 3
+      properties:
+        enable.idempotence: false
+    # 消费端非必需，但配置以防后续扩展
+    consumer:
+      group-id: netty-gateway-group
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      auto-offset-reset: latest
+
+# 设备认证配置
+device:
+  auth:
+    # 固定 token
+    token: iot2026
+    # 允许的设备 ID 前缀
+    allowed-prefix: device-
+    # 允许的设备数量范围 1-10
+    allowed-count: 10
+
+# Kafka 主题
+kafka:
+  topic:
+    device-data: iot-device-data
