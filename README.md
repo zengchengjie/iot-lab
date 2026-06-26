@@ -5,18 +5,38 @@
 ## 架构总览
 
 ```
-┌─────────────────┐     ┌────────────────┐     ┌──────────────────────────┐
-│ device-simulator│────▶│  netty-gateway  │────▶│     data-processor       │
-│  10 devices     │     │  TCP:8888       │     │  Kafka → InfluxDB + Redis│
-│  MQTT → EMQX    │     │  EMQX → Kafka   │     └──────────────────────────┘
-└────────┬────────┘     └────────────────┘              │           │
-         │                                               ▼           ▼
-         ▼                                          InfluxDB      Redis
-       EMQX                                        localhost:8086 远端:6379
-    localhost:1883
+┌─────────────────────────────────────────────────────────────────────┐
+│                        device-simulator                             │
+│  ┌─────────────────────┐     ┌─────────────────────────────┐        │
+│  │ MQTT 上报            │     │ TCP 二进制上报               │        │
+│  │ device-001 ~ 010     │     │ device-101 ~ 110            │        │
+│  │ 每 3 秒 → EMQX       │     │ 每 3 秒短连接 → netty:8888   │        │
+│  └────────┬────────────┘     └─────────────┬───────────────┘        │
+└───────────┼────────────────────────────────┼────────────────────────┘
+            │ MQTT                           │ TCP
+            ▼                                ▼
+         EMQX                           netty-gateway
+     localhost:1883                     TCP:8888 (NIO)
+            │                                │
+            │ (规则引擎)                       │ (ProtocolDetector)
+            │                                ├── JSON over TCP
+            │                                └── 二进制协议 (0xAA)
+            ▼                                ▼
+      ┌──────────────────────────────────────────┐
+      │              Kafka Topic                 │
+      │          iot-device-data                  │
+      └────────────────┬─────────────────────────┘
+                       │
+                       ▼
+                 data-processor
+          ┌──────────────────────────┐
+          │ 校验温度阈值               │
+          │ ↓ InfluxDB (时序存储)      │
+          │ ↓ Redis (最新数据缓存)     │
+          └──────────────────────────┘
 ```
 
-整个平台由三条数据链路组成，数据从设备端产生，经过消息中间件，最终存储到时序数据库和缓存中。
+数据从设备端产生，经过两条不同路径（MQTT / TCP）最终汇聚到同一个 Kafka Topic，统一落库。
 
 ---
 
@@ -24,8 +44,8 @@
 
 ```
 iot-lab/
-├── device-simulator/     # 设备模拟器（EMQX MQTT）
-├── netty-gateway/        # TCP 网关（多协议接入 → Kafka）
+├── device-simulator/     # 设备模拟器（MQTT + TCP 双通道）
+├── netty-gateway/        # TCP 网关（多协议自动探测 → Kafka）
 ├── data-processor/       # 业务处理器（Kafka → InfluxDB + Redis）
 ├── README.md
 └── .gitignore
@@ -37,35 +57,55 @@ iot-lab/
 
 ### [1️⃣ device-simulator](./device-simulator)
 
-**设备模拟器** — 使用 Eclipse Paho MQTT Client 连接本地 EMQX，模拟 10 个设备每 3 秒上报一次数据。
+**设备模拟器** — 同时运行两条数据链路：
 
-- 连接 EMQX：`tcp://localhost:1883`
+#### MQTT 通道
+- 使用 Eclipse Paho MQTT Client 连接 EMQX `tcp://localhost:1883`
 - 模拟设备：`device-001` ~ `device-010`
 - 上报主题：`device/{deviceId}/data`
-- 数据字段：temperature / humidity / voltage / timestamp
+- 数据格式 JSON，每 3 秒上报一次
+
+#### TCP 二进制通道
+- 使用 Java Socket 直连 Netty 网关 `localhost:8888`
+- 模拟设备：`device-101` ~ `device-110`
+- 自定义二进制协议，每 3 秒短连接上报一次
+- 二进制帧格式：
+  ```
+  ┌─────────┬──────────────┬──────────┬──────────────┬──────────┐
+  │ 起始符  │  设备 ID     │ 数据长度 │   数据体     │  校验和  │
+  │  1字节  │   8字节      │  1字节   │   N 字节     │  1字节   │
+  │  0xAA   │ ASCII 字符串 │          │  JSON 字符串 │  异或值  │
+  │         │ 空格填充至8  │          │              │          │
+  └─────────┴──────────────┴──────────┴──────────────┴──────────┘
+  ```
+- 每次发送后自动关闭连接，模拟短连接设备
 - 平滑浮动算法，模拟真实传感器渐变效果
 
 ### [2️⃣ netty-gateway](./netty-gateway)
 
-**Netty TCP 网关** — 统一的多协议接入网关，监听 8888 端口，支持协议自动探测。
+**Netty TCP 网关** — 统一接入网关，监听 8888 端口，协议自动探测。
 
 - **端口**：8888（NIO 模型）
-- **协议**：
-  - JSON over TCP（首字节 `{`）
-  - 自定义二进制协议（首字节 `0xAA`）
+- **协议探测**：`ProtocolDetector` 读取首字节
+  - `0xAA` → 自定义二进制协议（`BinaryToDeviceDataDecoder`）
+  - 其他 → JSON over TCP（`LengthFieldBasedFrameDecoder` + `JsonToDeviceDataDecoder`）
 - **功能**：
-  - 协议自动探测
-  - 设备认证（Token 验证）
-  - 心跳检测（60 秒读空闲断开）
-  - 会话管理（ConcurrentHashMap，支持下发的指令）
+  - 协议自动探测，动态装配解码器
+  - 设备认证（Token 验证，二进制协议自动认证）
+  - 心跳检测（60 秒读空闲断开，仅长连接）
+  - 会话管理（ConcurrentHashMap，支持下发的令，仅长连接）
   - 数据转发到 Kafka（topic: `iot-device-data`）
-- **管道**：IdleStateHandler → ProtocolDetector → [解码器] → AuthHandler → DataForwardHandler
+- **Pipeline**：
+  ```
+  IdleStateHandler → ProtocolDetector → [解码器] → AuthHandler → DataForwardHandler
+  ```
+- 解码器统一输出 `DeviceData` 对象，下游 AuthHandler / DataForwardHandler 与协议无关
 
 ### [3️⃣ data-processor](./data-processor)
 
 **数据业务处理器** — 消费 Kafka 数据，写入 InfluxDB 和 Redis。
 
-- **Kafka 消费者**：监听 `iot-device-data` 主题
+- **Kafka 消费者**：监听 `iot-device-data` 主题，3 个并发线程
 - **数据校验**：温度超过 70℃ 或低于 -20℃ 打印告警
 - **InfluxDB 存储**：
   - Bucket：`iot_data`
@@ -74,7 +114,19 @@ iot-lab/
   - Fields：temperature, humidity, voltage
 - **Redis 缓存**：
   - Key：`device:{deviceId}:latest`
+  - Value：设备最新 JSON 数据
   - TTL：60 秒
+
+---
+
+## 数据流
+
+| 步骤 | 说明 |
+|------|------|
+| ① 设备模拟 | `device-simulator` 模拟 20 个设备（10 MQTT + 10 TCP） |
+| ② 消息接入 | MQTT 经 EMQX，TCP 经 netty-gateway |
+| ③ 数据汇聚 | 两路数据写入同一个 Kafka Topic |
+| ④ 业务处理 | `data-processor` 消费 Kafka，校验后写入 InfluxDB + Redis |
 
 ---
 
@@ -98,17 +150,17 @@ cd netty-gateway && mvn spring-boot:run
 # 2. 启动数据处理器（消费 Kafka，写 InfluxDB + Redis）
 cd data-processor && mvn spring-boot:run
 
-# 3. 启动设备模拟器（10 个设备上报到 EMQX）
+# 3. 启动设备模拟器（MQTT + TCP 双通道同时运行）
 cd device-simulator && mvn spring-boot:run
 ```
 
 ### 验证
 
 ```bash
-# 查看 Kafka 是否收到数据
+# 查看 Kafka 数据
 kafka-console-consumer --bootstrap-server localhost:9092 --topic iot-device-data
 
-# 查询 InfluxDB 数据
+# 查询 InfluxDB
 docker exec influxdb influx query \
   'from(bucket:"iot_data") |> range(start:-5m) |> limit(n:5)' \
   --org <your-org>
