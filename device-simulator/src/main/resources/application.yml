@@ -10,3 +10,18 @@ simulator:
   device-prefix: device-
   # 数据上报间隔（毫秒）
   report-interval-ms: 3000
+
+# TCP 二进制协议网关配置（新增，与 MQTT 并行运行）
+tcp:
+  gateway:
+    # 是否启用 TCP 二进制上报
+    enabled: true
+    host: localhost
+    port: 8888
+  simulator:
+    # TCP 模拟设备数量
+    device-count: 10
+    # TCP 设备起始编号（101 表示 device-101 ~ device-110）
+    device-start-id: 101
+    # TCP 上报间隔（毫秒）
+    report-interval-ms: 3000

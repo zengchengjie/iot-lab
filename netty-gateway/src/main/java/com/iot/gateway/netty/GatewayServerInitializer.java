@@ -2,7 +2,6 @@ package com.iot.gateway.netty;
 
 import io.netty.channel.ChannelInitializer;
 import io.netty.channel.socket.SocketChannel;
-import io.netty.handler.codec.LengthFieldBasedFrameDecoder;
 import io.netty.handler.timeout.IdleStateHandler;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -11,10 +10,10 @@ import org.springframework.stereotype.Component;
  * Netty Channel 初始化器 —— 编排 Handler 处理流水线
  * <p>
  * Pipeline 顺序：
- * 1. IdleStateHandler     —— 心跳检测（读空闲超时断开）
- * 2. LengthFieldBasedFrameDecoder —— TCP 粘包拆包
- * 3. AuthHandler           —— 设备认证（验证通过后自动移除自身）
- * 4. DataForwardHandler    —— 数据转发到 Kafka
+ * 1. IdleStateHandler   —— 心跳检测（读空闲超时断开）
+ * 2. ProtocolDetector    —— 协议探测器，动态装配解码器
+ * 3. AuthHandler         —— 设备认证（接收 DeviceData）
+ * 4. DataForwardHandler  —— 数据转发到 Kafka（接收 DeviceData）
  */
 @Component
 public class GatewayServerInitializer extends ChannelInitializer<SocketChannel> {
@@ -36,13 +35,13 @@ public class GatewayServerInitializer extends ChannelInitializer<SocketChannel> 
     @Override
     protected void initChannel(SocketChannel ch) {
         ch.pipeline().addLast(
-                // 1. 心跳检测：60 秒未收到数据则触发 userEventTriggered
+                // 1. 心跳检测
                 new IdleStateHandler(idleReadSeconds, 0, 0),
-                // 2. TCP 粘包拆包：前 4 字节为消息体长度（包含长度字段自身）
-                new LengthFieldBasedFrameDecoder(maxFrameLength, 0, 4, 0, 4),
-                // 3. 设备认证 Handler
+                // 2. 协议探测器（首字节识别后动态装配解码器）
+                new ProtocolDetector(maxFrameLength),
+                // 3. 设备认证（接收 DeviceData）
                 authHandler,
-                // 4. 数据转发 Handler
+                // 4. 数据转发（接收 DeviceData）
                 dataForwardHandler
         );
     }

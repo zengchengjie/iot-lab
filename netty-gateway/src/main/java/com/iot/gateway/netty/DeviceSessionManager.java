@@ -34,7 +34,7 @@ public class DeviceSessionManager {
         }
         // 将设备 ID 绑定到 Channel 属性，方便后续查找
         channel.attr(DEVICE_ID).set(deviceId);
-        log.info("设备上线 [{}]，当前在线设备数：{}", deviceId, onlineDevices.size());
+        log.debug("设备上线 [{}]，当前在线设备数：{}", deviceId, onlineDevices.size());
     }
 
     /**
@@ -42,7 +42,7 @@ public class DeviceSessionManager {
      */
     public void unregister(String deviceId) {
         onlineDevices.remove(deviceId);
-        log.info("设备下线 [{}]，当前在线设备数：{}", deviceId, onlineDevices.size());
+        log.debug("设备下线 [{}]，当前在线设备数：{}", deviceId, onlineDevices.size());
     }
 
     /**

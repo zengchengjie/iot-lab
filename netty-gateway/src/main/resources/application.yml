@@ -36,8 +36,8 @@ device:
     token: iot2026
     # 允许的设备 ID 前缀
     allowed-prefix: device-
-    # 允许的设备数量范围 1-10
-    allowed-count: 10
+    # 允许的设备数量范围 1-110（覆盖 device-001 ~ device-110）
+    allowed-count: 110
 
 # Kafka 主题
 kafka:
